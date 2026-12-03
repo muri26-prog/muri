@@ -58,7 +58,8 @@ function Update-SessionPath {
 }
 
 function Install-ToolIfMissing {
-    [CmdletBinding(SupportsShouldProcess = $true)]
+    # High: winget namestitev vedno vprasa za potrditev.
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
     param([string]$Command, [string]$WingetId, [string]$Name, [switch]$SkipCheck)
     if (-not $SkipCheck -and (Get-Command $Command -ErrorAction SilentlyContinue)) {
         Write-Host "$Name je ze namescen."
