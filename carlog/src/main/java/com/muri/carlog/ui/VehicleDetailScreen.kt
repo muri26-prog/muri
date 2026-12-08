@@ -301,13 +301,13 @@ private fun DataTab(vm: AppViewModel, vehicle: Vehicle) {
             }
         } else {
             Text(
-                "Uporabljajo se splošni intervali. Claude lahko poišče intervale proizvajalca za točno ta model in motor.",
+                "Uporabljajo se splošni intervali. ${vm.aiName} lahko poišče intervale proizvajalca za točno ta model in motor.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp, bottom = 96.dp)) {
             OutlinedButton(onClick = { vm.open(Screen.Intervals(vehicle.id)) }) { Text("Uredi intervale") }
-            Button(onClick = { vm.researchSchedule(vehicle.id) }) { Text(if (research == null) "Raziskaj s Claude" else "Raziskaj znova") }
+            Button(onClick = { vm.researchSchedule(vehicle.id) }) { Text(if (research == null) "Raziskaj s ${vm.aiName}" else "Raziskaj znova") }
         }
     }
 }

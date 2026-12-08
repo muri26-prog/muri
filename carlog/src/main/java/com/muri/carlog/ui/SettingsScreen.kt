@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +43,9 @@ fun SettingsScreen(vm: AppViewModel) {
     val context = LocalContext.current
     var key by remember { mutableStateOf(vm.apiKey) }
     var model by remember { mutableStateOf(vm.model) }
+    var provider by remember { mutableStateOf(vm.provider) }
+    var openKey by remember { mutableStateOf(vm.openAiKey) }
+    var openModel by remember { mutableStateOf(vm.openAiModel) }
     var soonDays by remember { mutableStateOf<Int?>(vm.store.soonDays) }
     var soonKm by remember { mutableStateOf<Int?>(vm.store.soonKm) }
     var pendingImport by remember { mutableStateOf<String?>(null) }
@@ -75,33 +79,63 @@ fun SettingsScreen(vm: AppViewModel) {
             Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Claude (branje dokumentov)", style = MaterialTheme.typography.titleMedium)
+            Text("Branje dokumentov z umetno inteligenco", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Z Anthropic API ključem Claude prebere prometno dovoljenje, VIN, servisne naloge in račune ter poišče " +
-                    "servisne intervale proizvajalca. Brez ključa aplikacija deluje z ročnim vnosom in splošnimi intervali.",
+                "AI prebere prometno dovoljenje, VIN, servisne naloge in račune ter poišče servisne intervale " +
+                    "proizvajalca. Izberite ponudnika, za katerega imate API ključ. Brez ključa aplikacija deluje " +
+                    "z ročnim vnosom, spletnim preverjanjem VIN in splošnimi intervali.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            OutlinedTextField(
-                value = key, onValueChange = { key = it },
-                label = { Text("Anthropic API ključ") },
-                placeholder = { Text("sk-ant-…") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = model, onValueChange = { model = it },
-                label = { Text("Model") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = provider == "claude", onClick = { provider = "claude" }, label = { Text("Claude (Anthropic)") })
+                FilterChip(selected = provider == "openai", onClick = { provider = "openai" }, label = { Text("ChatGPT (OpenAI)") })
+            }
+            if (provider == "openai") {
+                OutlinedTextField(
+                    value = openKey, onValueChange = { openKey = it },
+                    label = { Text("OpenAI API ključ") },
+                    placeholder = { Text("sk-…") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = openModel, onValueChange = { openModel = it },
+                    label = { Text("Model") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Ključ ustvarite na platform.openai.com (API keys). API se plača ločeno od naročnine ChatGPT Plus: " +
+                        "na računu potrebujete dobroimetje (Billing). Model mora podpirati slike; če OpenAI model umakne, " +
+                        "tu vpišite novejšega.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                OutlinedTextField(
+                    value = key, onValueChange = { key = it },
+                    label = { Text("Anthropic API ključ") },
+                    placeholder = { Text("sk-ant-…") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = model, onValueChange = { model = it },
+                    label = { Text("Model") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Ključ ustvarite na platform.claude.com (API keys). API se plača ločeno od naročnine Claude.ai: " +
+                        "na računu potrebujete dobroimetje (Billing). Za nižje stroške vpišite model claude-haiku-5-5.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             Text(
-                "Stroški gredo na vaš Anthropic račun: branje enega dokumenta stane nekaj centov, raziskava intervalov " +
-                    "(s spletnim iskanjem) nekoliko več. V konzoli Anthropic nastavite mesečno omejitev porabe.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(
-                "Ključ je shranjen samo v zasebnem prostoru te aplikacije na tem telefonu. Uporabite ločen ključ z nizko omejitvijo.",
+                "Stroški gredo na vaš račun pri izbranem ponudniku: branje dokumenta stane nekaj centov, raziskava " +
+                    "intervalov (s spletnim iskanjem) nekoliko več. Pri ponudniku nastavite mesečno omejitev porabe. " +
+                    "Ključ je shranjen samo v zasebnem prostoru te aplikacije na tem telefonu.",
                 style = MaterialTheme.typography.bodySmall,
             )
 
@@ -127,7 +161,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
 
             Button(
-                onClick = { vm.saveSettings(key, model, (soonDays ?: 30).coerceIn(1, 365), (soonKm ?: 1500).coerceIn(100, 50_000)) },
+                onClick = { vm.saveSettings(provider, key, model, openKey, openModel, (soonDays ?: 30).coerceIn(1, 365), (soonKm ?: 1500).coerceIn(100, 50_000)) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp),
             ) { Text("Shrani") }
         }

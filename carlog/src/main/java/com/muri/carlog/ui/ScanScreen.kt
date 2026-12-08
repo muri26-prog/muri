@@ -54,7 +54,7 @@ fun ScanScreen(vm: AppViewModel, vehicle: Vehicle) {
                 onClick = { vm.analyzePages(vehicle.id) },
                 enabled = vm.pages.isNotEmpty() && vm.hasAi,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Preberi s Claude") }
+            ) { Text("Preberi s ${vm.aiName}") }
             if (!vm.hasAi) {
                 Text(
                     "Za samodejno branje vnesite Anthropic API ključ v Nastavitvah. Dokument lahko shranite tudi brez branja in podatke vpišete ročno.",
@@ -67,7 +67,7 @@ fun ScanScreen(vm: AppViewModel, vehicle: Vehicle) {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Shrani slike in vpiši ročno") }
             Text(
-                "Slike se pošljejo Anthropicu (Claude) samo za branje tega dokumenta. Shranjene ostanejo le na tem telefonu.",
+                "Slike se pošljejo ponudniku ${if (vm.usesOpenAi) "OpenAI (ChatGPT)" else "Anthropic (Claude)"} samo za branje tega dokumenta. Shranjene ostanejo le na tem telefonu.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }

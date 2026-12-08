@@ -65,6 +65,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var model by mutableStateOf(store.model)
         private set
+    var provider by mutableStateOf(store.provider)
+        private set
+    var openAiKey by mutableStateOf(store.openAiKey)
+        private set
+    var openAiModel by mutableStateOf(store.openAiModel)
+        private set
 
     /** Progress text while Claude works; null when idle. */
     var busy by mutableStateOf<String?>(null)
@@ -80,7 +86,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var pages by mutableStateOf<List<File>>(emptyList())
         private set
 
-    val hasAi: Boolean get() = apiKey.isNotBlank()
+    val usesOpenAi: Boolean get() = provider == "openai"
+    val hasAi: Boolean get() = if (usesOpenAi) openAiKey.isNotBlank() else apiKey.isNotBlank()
+    /** Name of the selected AI, for buttons and progress messages. */
+    val aiName: String get() = if (usesOpenAi) "ChatGPT" else "Claude"
+
+    private fun newAi(): CarAi = if (usesOpenAi) CarAi.openAi(openAiKey, openAiModel) else CarAi.anthropic(apiKey, model)
     val reminderSettings: ReminderSettings get() = ReminderSettings(store.soonDays, store.soonKm)
 
     // --- Navigation ------------------------------------------------------------------
@@ -156,7 +167,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val files = pages
         if (files.isEmpty()) return
         val vin = vehicleDraft?.vehicle?.vin?.takeIf { it.isNotBlank() }?.let { VinDecoder.decode(it) }
-        runAi("Claude bere dokument …") { ai ->
+        runAi("$aiName bere dokument …") { ai ->
             val info = ai.readVehicle(files.map(store::toAttachment), vin, LocalDate.now())
             vehicleDraft = vehicleDraft?.let { d ->
                 d.copy(
@@ -211,9 +222,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
                 // 2) Claude with web search, only when a key is set.
                 if (hasAi) {
-                    busy = "Claude išče podatke o VIN …"
-                    val result = CarAi(apiKey, model).decodeVin(info, LocalDate.now())
-                    note += "\n\nClaude: " + (result.rawText ?: result.notes)
+                    busy = "$aiName išče podatke o VIN …"
+                    val result = newAi().decodeVin(info, LocalDate.now())
+                    note += "\n\n$aiName: " + (result.rawText ?: result.notes)
                     vehicleDraft = vehicleDraft?.let { d -> d.copy(vehicle = result.applyTo(d.vehicle, LocalDate.now()), aiNote = note) }
                 } else if (online.info.let { it == null || it.model.isBlank() || it.engine.isBlank() }) {
                     note += "\n\nZa vozila z evropskega trga tapnite \"Preveri v brskalniku\" (VIN se kopira) " +
@@ -264,7 +275,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val v = vehicle(vehicleId) ?: return
         val files = pages
         if (files.isEmpty()) return
-        runAi("Claude bere servisni dokument …") { ai ->
+        runAi("$aiName bere servisni dokument …") { ai ->
             val scan = ai.readServiceDocument(files.map(store::toAttachment), v, LocalDate.now())
             recordDraft = RecordDraft(scan.record, isNew = true, pages = files, scan = scan)
             pages = emptyList()
@@ -331,17 +342,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val v = vehicle(vehicleId) ?: return
         val km = ReminderEngine.estimateKm(v, records(vehicleId), LocalDate.now())
         val perYear = km?.kmPerDay?.let { (it * 365).toInt() }
-        runAi("Claude raziskuje servisne intervale za ${v.title} …") { ai ->
+        runAi("$aiName raziskuje servisne intervale za ${v.title} …") { ai ->
             val result = ai.researchSchedule(v, perYear, LocalDate.now())
             if (result.intervals.isEmpty()) {
-                error = "Claude ni vrnil intervalov." + (result.rawText?.let { "\n\n$it" } ?: "")
+                error = "$aiName ni vrnil intervalov." + (result.rawText?.let { "\n\n$it" } ?: "")
                 return@runAi
             }
             val current = vehicle(vehicleId) ?: return@runAi
             // Intervals the user set by hand stay; Claude's research fills in the rest.
             val manual = current.intervals.filterValues { it.source == "ročno" }
+            val researched = result.intervals.mapValues { it.value.copy(source = aiName) }
             val updated = current.copy(
-                intervals = result.intervals + manual,
+                intervals = researched + manual,
                 scheduleResearch = ScheduleResearch(LocalDate.now(), result.summary, result.sources),
             )
             commit(data.copy(vehicles = data.vehicles.map { if (it.id == vehicleId) updated else it }))
@@ -352,13 +364,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Settings & backup -----------------------------------------------------------
 
-    fun saveSettings(key: String, newModel: String, soonDays: Int, soonKm: Int) {
+    fun saveSettings(
+        newProvider: String, key: String, newModel: String, newOpenAiKey: String, newOpenAiModel: String,
+        soonDays: Int, soonKm: Int,
+    ) {
+        store.provider = newProvider
         store.apiKey = key
         store.model = newModel
+        store.openAiKey = newOpenAiKey
+        store.openAiModel = newOpenAiModel
         store.soonDays = soonDays
         store.soonKm = soonKm
+        provider = store.provider
         apiKey = store.apiKey
         model = store.model
+        openAiKey = store.openAiKey
+        openAiModel = store.openAiModel
         back()
     }
 
@@ -381,18 +402,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return est.kmPerDay?.let { (it * 365).toInt() }
     }
 
-    // --- Claude plumbing -------------------------------------------------------------
+    // --- AI plumbing ----------------------------------------------------------------
 
     private fun runAi(progress: String, block: suspend (CarAi) -> Unit) {
         if (!hasAi) {
-            error = "Za branje dokumentov s Claude vnesite Anthropic API ključ v Nastavitvah."
+            error = "Za branje dokumentov vnesite API ključ za $aiName v Nastavitvah."
             return
         }
         job?.cancel()
         busy = progress
         job = viewModelScope.launch {
             try {
-                block(CarAi(apiKey, model))
+                block(newAi())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

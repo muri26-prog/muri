@@ -54,7 +54,7 @@ fun IntervalsScreen(vm: AppViewModel, vehicle: Vehicle) {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Button(onClick = { vm.researchSchedule(vehicle.id) }, modifier = Modifier.padding(top = 8.dp)) {
-                    Text("Poišči intervale proizvajalca s Claude")
+                    Text("Poišči intervale proizvajalca (${vm.aiName})")
                 }
             }
             items(Category.entries.filter { it != Category.REPAIR && it != Category.OTHER }, key = { it.name }) { c ->
@@ -75,7 +75,7 @@ private fun IntervalRow(vm: AppViewModel, vehicle: Vehicle, category: Category) 
                     Text(category.label, style = MaterialTheme.typography.titleSmall)
                     Text(
                         when (effective.source) {
-                            "Claude" -> "Vir: Claude (podatki za ta model)"
+                            "Claude", "ChatGPT" -> "Vir: ${effective.source} (podatki za ta model)"
                             "ročno" -> "Vir: ročno nastavljeno"
                             else -> "Vir: splošna privzeta vrednost"
                         },

@@ -1,30 +1,12 @@
 package com.muri.carlog.core
 
-import com.anthropic.client.AnthropicClient
-import com.anthropic.client.okhttp.AnthropicOkHttpClient
-import com.anthropic.core.JsonValue
-import com.anthropic.models.messages.Base64ImageSource
-import com.anthropic.models.messages.Base64PdfSource
-import com.anthropic.models.messages.ContentBlockParam
-import com.anthropic.models.messages.DocumentBlockParam
-import com.anthropic.models.messages.ImageBlockParam
-import com.anthropic.models.messages.Message
-import com.anthropic.models.messages.MessageCreateParams
-import com.anthropic.models.messages.OutputConfig
-import com.anthropic.models.messages.StopReason
-import com.anthropic.models.messages.TextBlockParam
-import com.anthropic.models.messages.WebSearchTool20260209
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import java.time.Duration
 import java.time.LocalDate
-import java.util.Base64
 
 /** A scanned page: JPEG/PNG photo or a PDF. */
 class Attachment(val bytes: ByteArray, val mimeType: String)
@@ -94,12 +76,10 @@ data class ScheduleResult(
  * reading service documents into structured records, and researching the manufacturer's
  * maintenance schedule for a specific car.
  */
-class CarAi(apiKey: String, private val model: String = DEFAULT_MODEL) {
+class CarAi(private val backend: LlmBackend) {
 
-    private val client: AnthropicClient = AnthropicOkHttpClient.builder()
-        .apiKey(apiKey)
-        .timeout(Duration.ofMinutes(8))
-        .build()
+    /** Shown in progress messages, e.g. "Claude" or "ChatGPT". */
+    val name: String get() = backend.name
 
     suspend fun readVehicle(pages: List<Attachment>, offlineVin: VinInfo?, today: LocalDate): VehicleInfo {
         val hint = offlineVin?.let { "\nOffline VIN check of a VIN typed by the user: ${it.vin} → ${it.summary()}" }.orEmpty()
@@ -168,56 +148,11 @@ class CarAi(apiKey: String, private val model: String = DEFAULT_MODEL) {
         prompt: String,
         webSearches: Int,
         maxTokens: Long = 8_000,
-    ): String = withContext(Dispatchers.IO) {
-        val blocks = pages.map(::block) + ContentBlockParam.ofText(TextBlockParam.builder().text(prompt).build())
-        val builder = MessageCreateParams.builder()
-            .model(model)
-            .maxTokens(maxTokens)
-            .system(system)
-            .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.MEDIUM).build())
-            .addUserMessageOfBlockParams(blocks)
-        if (webSearches > 0) builder.addTool(WebSearchTool20260209.builder().maxUses(webSearches.toLong()).build())
-        if (model in FALLBACK_MODELS) {
-            // On a safety-classifier refusal the API retries on a suitable model instead of stopping.
-            builder.putAdditionalHeader("anthropic-beta", "server-side-fallback-2026-07-01")
-            builder.putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))
-        }
-        var response: Message = client.messages().create(builder.build())
-        var continuations = 0
-        while (response.stopReason().orElse(null) == StopReason.PAUSE_TURN && continuations < 4) {
-            builder.addMessage(response)
-            response = client.messages().create(builder.build())
-            continuations++
-        }
-        if (response.stopReason().orElse(null) == StopReason.REFUSAL) {
-            throw IllegalStateException("Claude je zahtevo zavrnil.")
-        }
-        response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("\n")
-    }
-
-    private fun block(page: Attachment): ContentBlockParam {
-        val data = Base64.getEncoder().encodeToString(page.bytes)
-        return if (page.mimeType == "application/pdf") {
-            ContentBlockParam.ofDocument(
-                DocumentBlockParam.builder()
-                    .source(Base64PdfSource.builder().data(data).mediaType(JsonValue.from("application/pdf")).build())
-                    .build(),
-            )
-        } else {
-            val type = when (page.mimeType) {
-                "image/png" -> Base64ImageSource.MediaType.IMAGE_PNG
-                "image/webp" -> Base64ImageSource.MediaType.IMAGE_WEBP
-                else -> Base64ImageSource.MediaType.IMAGE_JPEG
-            }
-            ContentBlockParam.ofImage(
-                ImageBlockParam.builder().source(Base64ImageSource.builder().data(data).mediaType(type).build()).build(),
-            )
-        }
-    }
+    ): String = backend.ask(system, pages, prompt, webSearches, maxTokens)
 
     companion object {
-        const val DEFAULT_MODEL = "claude-opus-5-5"
-        private val FALLBACK_MODELS = setOf("claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5")
+        fun anthropic(apiKey: String, model: String = AnthropicBackend.DEFAULT_MODEL) = CarAi(AnthropicBackend(apiKey, model))
+        fun openAi(apiKey: String, model: String = OpenAiBackend.DEFAULT_MODEL) = CarAi(OpenAiBackend(apiKey, model))
 
         private val CATEGORY_LIST = Category.entries.joinToString("\n") { "  ${it.name}: ${it.label}" }
 

@@ -72,13 +72,13 @@ fun RecordEditScreen(vm: AppViewModel, draft: RecordDraft) {
         ) {
             draft.scan?.let { scan ->
                 val warnings = buildList {
-                    if (scan.documentType == "not_service") add("Claude meni, da to ni servisni dokument.")
+                    if (scan.documentType == "not_service") add("${vm.aiName} meni, da to ni servisni dokument.")
                     if (scan.vin.isNotBlank() && vehicle != null && vehicle.vin.isNotBlank() &&
                         VinDecoder.normalize(vehicle.vin) != scan.vin
                     ) add("VIN na dokumentu (${scan.vin}) se ne ujema z VIN vozila (${vehicle.vin}).")
                     if (scan.confidence == "low") add("Branje je negotovo: preverite vse podatke.")
                     addAll(scan.warnings)
-                    scan.rawText?.let { add("Claude ni vrnil strukturiranih podatkov:\n$it") }
+                    scan.rawText?.let { add("${vm.aiName} ni vrnil strukturiranih podatkov:\n$it") }
                 }
                 Card(
                     colors = CardDefaults.cardColors(
@@ -87,7 +87,7 @@ fun RecordEditScreen(vm: AppViewModel, draft: RecordDraft) {
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "Claude je prebral dokument. Preverite in popravite podatke, nato shranite.",
+                            "${vm.aiName} je prebral dokument. Preverite in popravite podatke, nato shranite.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         warnings.forEach { w ->

@@ -8,7 +8,8 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.muri.carlog.core.AppData
 import com.muri.carlog.core.Attachment
-import com.muri.carlog.core.CarAi
+import com.muri.carlog.core.AnthropicBackend
+import com.muri.carlog.core.OpenAiBackend
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
@@ -43,8 +44,21 @@ class Store(private val context: Context) {
         set(value) = prefs.edit().putString("anthropic_api_key", value.trim()).apply()
 
     var model: String
-        get() = prefs.getString("claude_model", null)?.takeIf { it.isNotBlank() } ?: CarAi.DEFAULT_MODEL
+        get() = prefs.getString("claude_model", null)?.takeIf { it.isNotBlank() } ?: AnthropicBackend.DEFAULT_MODEL
         set(value) = prefs.edit().putString("claude_model", value.trim()).apply()
+
+    /** "claude" or "openai". */
+    var provider: String
+        get() = prefs.getString("ai_provider", "claude") ?: "claude"
+        set(value) = prefs.edit().putString("ai_provider", value).apply()
+
+    var openAiKey: String
+        get() = prefs.getString("openai_api_key", "").orEmpty()
+        set(value) = prefs.edit().putString("openai_api_key", value.trim()).apply()
+
+    var openAiModel: String
+        get() = prefs.getString("openai_model", null)?.takeIf { it.isNotBlank() } ?: OpenAiBackend.DEFAULT_MODEL
+        set(value) = prefs.edit().putString("openai_model", value.trim()).apply()
 
     var soonDays: Int
         get() = prefs.getInt("soon_days", 30)
@@ -61,7 +75,7 @@ class Store(private val context: Context) {
 
     /**
      * Copies a picked or photographed page into the scan folder: images are rotated upright and
-     * scaled to at most [maxSide] px (enough for Claude to read small print), PDFs are copied as is.
+     * scaled to at most [maxSide] px (enough for the AI to read small print), PDFs are copied as is.
      */
     fun importPage(uri: Uri, maxSide: Int = 2000): File {
         val mime = context.contentResolver.getType(uri) ?: if (uri.toString().endsWith(".pdf", true)) "application/pdf" else "image/jpeg"
