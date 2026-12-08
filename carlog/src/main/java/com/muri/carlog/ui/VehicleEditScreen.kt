@@ -72,12 +72,19 @@ fun VehicleEditScreen(vm: AppViewModel, draft: VehicleDraft) {
             SectionTitle("Hitri vnos")
             Text(
                 "Slikajte prometno dovoljenje, tablico z VIN (pod vetrobranskim steklom, na stebričku vrat) " +
-                    "ali števec kilometrov. ${vm.aiName} prebere podatke in izpolni polja spodaj, ki jih nato preverite.",
+                    "ali števec kilometrov. Aplikacija prebere podatke in izpolni polja spodaj, ki jih nato preverite.",
                 style = MaterialTheme.typography.bodySmall,
             )
             PageCollector(vm, cameraLabel = "Slikaj dokument")
             if (vm.pages.isNotEmpty()) {
-                Button(onClick = { vm.readVehicleFromPages() }, modifier = Modifier.fillMaxWidth()) { Text("Preberi podatke s ${vm.aiName}") }
+                Button(onClick = { vm.readVehicleFromPages() }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (vm.hasAi) "Preberi podatke s ${vm.aiName}" else "Preberi podatke na telefonu (brezplačno)")
+                }
+                if (vm.hasAi) {
+                    OutlinedButton(onClick = { vm.readVehicleFromPages(useAi = false) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Preberi na telefonu (brezplačno, brez AI)")
+                    }
+                }
             }
 
             SectionTitle("VIN (številka šasije)")

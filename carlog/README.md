@@ -21,8 +21,10 @@ Geslo ključa je v GitHub skrivnosti `SIGNING_PASSWORD`; brez nje CI podpiše z 
 | Vnos vozila | Ročno | Ne |
 | Preverjanje VIN (proizvajalec, država, verjetni letnik, kontrolna številka) | Brez povezave | Ne |
 | Model, motor, menjalnik iz VIN | Claude s spletnim iskanjem | Anthropic API |
-| Branje prometnega dovoljenja / VIN tablice / števca km s fotografije | Claude | Anthropic API |
-| Branje servisnega naloga, računa, vulkanizerja, tehničnega pregleda (foto ali PDF, več strani) | Claude | Anthropic API |
+| Branje prometnega dovoljenja / VIN tablice / števca km s fotografije, brezplačno | Prepoznava besedila na telefonu (ML Kit) + pravila, nato spletna baza NHTSA | Ne |
+| Branje prometnega dovoljenja / VIN tablice / števca km s fotografije, natančneje | Claude ali ChatGPT | API ključ |
+| Branje servisnega naloga (foto ali PDF), brezplačno: datum, km, znesek, dela po ključnih besedah | Na telefonu (ML Kit) | Ne |
+| Branje servisnega naloga, računa, vulkanizerja, tehničnega pregleda, natančno (dela, cene, priporočila) | Claude ali ChatGPT | API ključ |
 | Zgodovina po vozilu, filter po vrsti dela, stroški | Lokalno | Ne |
 | Servisni intervali proizvajalca za točen model in motor (jermen/veriga, LongLife ...) | Claude s spletnim iskanjem | Anthropic API |
 | Opomniki: intervali po km in času, naslednji servis z naloga, registracija, zavarovanje, sezonska menjava pnevmatik, priporočila servisa | Lokalno, dnevno obvestilo | Ne |

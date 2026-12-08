@@ -17,10 +17,12 @@ import com.muri.carlog.core.ScanResult
 import com.muri.carlog.core.ScheduleResearch
 import com.muri.carlog.core.ServiceRecord
 import com.muri.carlog.core.Vehicle
+import com.muri.carlog.core.OcrParser
 import com.muri.carlog.core.VinDecoder
 import com.muri.carlog.core.VinLookup
 import com.muri.carlog.core.VpicClient
 import com.muri.carlog.notify.ReminderWorker
+import com.muri.carlog.ocr.OcrReader
 import com.muri.carlog.storage.Store
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +56,7 @@ data class RecordDraft(
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val store = Store(app)
+    private val ocr by lazy { OcrReader(app) }
     private val history = ArrayDeque<Screen>()
     private var job: Job? = null
 
@@ -163,9 +166,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Reads the VIN plate / registration certificate on the collected pages into the vehicle draft. */
-    fun readVehicleFromPages() {
+    fun readVehicleFromPages(useAi: Boolean = hasAi) {
         val files = pages
         if (files.isEmpty()) return
+        if (!useAi) {
+            readVehicleOnPhone(files)
+            return
+        }
         val vin = vehicleDraft?.vehicle?.vin?.takeIf { it.isNotBlank() }?.let { VinDecoder.decode(it) }
         runAi("$aiName bere dokument …") { ai ->
             val info = ai.readVehicle(files.map(store::toAttachment), vin, LocalDate.now())
@@ -179,6 +186,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             clearPages()
         }
     }
+
+    /**
+     * Free path: text recognition on the phone, rule-based reading of VIN and registration fields,
+     * then the free NHTSA database for model and engine when a VIN was found.
+     */
+    private fun readVehicleOnPhone(files: List<File>) {
+        runLocal("Berem besedilo na telefonu …") {
+            val text = ocr.read(files)
+            val info = OcrParser.parseVehicle(text, LocalDate.now())
+            var note = info.notes
+            if (info.vin.isNotBlank()) note += "\nVIN: ${info.vin} (${VinDecoder.decode(info.vin).summary()})"
+            vehicleDraft = vehicleDraft?.let { d -> d.copy(vehicle = info.applyTo(d.vehicle, LocalDate.now()), aiNote = note) }
+            if (info.vin.isNotBlank() && (info.model.isBlank() || info.powerKw == null)) {
+                busy = "Iščem VIN v spletni bazi …"
+                val online = try {
+                    VpicClient.lookup(info.vin)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    VinLookup(null, "Spletna baza ni dosegljiva.")
+                }
+                note += "\nSpletna baza: ${online.message}"
+                // Values read from the document win; the database only fills what is still empty.
+                vehicleDraft = vehicleDraft?.let { d ->
+                    d.copy(vehicle = online.info?.let { found -> mergeMissing(d.vehicle, found) } ?: d.vehicle, aiNote = note)
+                }
+            }
+            if (text.isBlank()) error = "Na sliki ni bilo prepoznanega besedila. Poskusite z ostrejšo, bolje osvetljeno fotografijo."
+            clearPages()
+        }
+    }
+
+    private fun mergeMissing(v: Vehicle, f: com.muri.carlog.core.VehicleInfo): Vehicle = v.copy(
+        make = v.make.ifBlank { f.make },
+        model = v.model.ifBlank { f.model },
+        variant = v.variant.ifBlank { f.variant },
+        year = v.year ?: f.year,
+        engine = v.engine.ifBlank { f.engine },
+        engineCode = v.engineCode.ifBlank { f.engineCode },
+        fuel = v.fuel.ifBlank { f.fuel },
+        powerKw = v.powerKw ?: f.powerKw,
+        displacementCcm = v.displacementCcm ?: f.displacementCcm,
+        transmission = v.transmission.ifBlank { f.transmission },
+    )
 
     /** Decodes the typed VIN: offline, then the free NHTSA database, then Claude (if a key is set). */
     fun decodeVin() {
@@ -271,10 +322,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         open(Screen.Scan(vehicleId))
     }
 
-    fun analyzePages(vehicleId: String) {
+    fun analyzePages(vehicleId: String, useAi: Boolean = hasAi) {
         val v = vehicle(vehicleId) ?: return
         val files = pages
         if (files.isEmpty()) return
+        if (!useAi) {
+            runLocal("Berem besedilo na telefonu …") {
+                val text = ocr.read(files)
+                if (text.isBlank()) {
+                    error = "Na dokumentu ni bilo prepoznanega besedila. Poskusite z ostrejšo, bolje osvetljeno fotografijo."
+                    return@runLocal
+                }
+                val scan = OcrParser.parseService(text, v.id, LocalDate.now())
+                recordDraft = RecordDraft(scan.record, isNew = true, pages = files, scan = scan)
+                pages = emptyList()
+                replace(Screen.RecordEdit(vehicleId, null))
+            }
+            return
+        }
         runAi("$aiName bere servisni dokument …") { ai ->
             val scan = ai.readServiceDocument(files.map(store::toAttachment), v, LocalDate.now())
             recordDraft = RecordDraft(scan.record, isNew = true, pages = files, scan = scan)
@@ -414,6 +479,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 block(newAi())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "Napaka: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    /** Like [runAi], for work that needs no API key (on-device OCR, free databases). */
+    private fun runLocal(progress: String, block: suspend () -> Unit) {
+        job?.cancel()
+        busy = progress
+        job = viewModelScope.launch {
+            try {
+                block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

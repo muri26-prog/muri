@@ -52,22 +52,30 @@ fun ScanScreen(vm: AppViewModel, vehicle: Vehicle) {
             PageCollector(vm, cameraLabel = if (vm.pages.isEmpty()) "Slikaj" else "Slikaj naslednjo stran")
             Button(
                 onClick = { vm.analyzePages(vehicle.id) },
-                enabled = vm.pages.isNotEmpty() && vm.hasAi,
+                enabled = vm.pages.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Preberi s ${vm.aiName}") }
-            if (!vm.hasAi) {
-                Text(
-                    "Za samodejno branje vnesite Anthropic API ključ v Nastavitvah. Dokument lahko shranite tudi brez branja in podatke vpišete ročno.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            ) { Text(if (vm.hasAi) "Preberi s ${vm.aiName}" else "Preberi na telefonu (brezplačno)") }
+            if (vm.hasAi) {
+                OutlinedButton(
+                    onClick = { vm.analyzePages(vehicle.id, useAi = false) },
+                    enabled = vm.pages.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Preberi na telefonu (brezplačno, brez AI)") }
             }
+            Text(
+                if (vm.hasAi) "Branje z AI je natančnejše. Branje na telefonu je brezplačno in deluje brez interneta, " +
+                    "a dela, cene in priporočila prepozna le približno."
+                else "Branje na telefonu je brezplačno in deluje brez interneta: pri jasni sliki običajno najde datum, kilometre in VIN, " +
+                    "dela in cene pa le približno. Za natančnejše branje vnesite API ključ (Claude ali ChatGPT) v Nastavitvah.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             OutlinedButton(
                 onClick = { vm.manualFromPages(vehicle.id) },
                 enabled = vm.pages.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Shrani slike in vpiši ročno") }
-            Text(
-                "Slike se pošljejo ponudniku ${if (vm.usesOpenAi) "OpenAI (ChatGPT)" else "Anthropic (Claude)"} samo za branje tega dokumenta. Shranjene ostanejo le na tem telefonu.",
+            if (vm.hasAi) Text(
+                "Pri branju z AI se slike pošljejo ponudniku ${if (vm.usesOpenAi) "OpenAI (ChatGPT)" else "Anthropic (Claude)"} samo za branje tega dokumenta. Shranjene ostanejo le na tem telefonu.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
