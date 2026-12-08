@@ -24,8 +24,16 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest :carcore:test
 
+      # Signs with signing/muri-apps.p12 so updates install over the previous version (data is kept).
+      # The keystore password lives in the SIGNING_PASSWORD repository secret.
       - name: Build debug APKs
-        run: ./gradlew --no-daemon assembleDebug
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::warning::SIGNING_PASSWORD secret not set: APKs use a throwaway debug key and will not install over earlier builds."
+          fi
+          ./gradlew --no-daemon assembleDebug
 
       - uses: actions/upload-artifact@v7
         with:

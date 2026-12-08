@@ -11,7 +11,8 @@ Na telefonu odprite:
 **https://github.com/muri26-prog/muri/releases/download/latest/AvtoDnevnik.apk**
 
 Odprite preneseno datoteko in dovolite "Namestitev neznanih aplikacij" za brskalnik.
-APK je podpisan z razvojnim (debug) ključem: v redu za osebno rabo, ne za Trgovino Play.
+APK je podpisan s stalnim ključem (`signing/`), zato se nova različica namesti čez staro in podatki ostanejo.
+Geslo ključa je v GitHub skrivnosti `SIGNING_PASSWORD`; brez nje CI podpiše z naključnim ključem.
 
 ## Kaj zna
 

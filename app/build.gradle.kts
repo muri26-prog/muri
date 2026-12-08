@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Stable signing: CI builds with signing/muri-apps.p12 when the SIGNING_PASSWORD secret is set, so a new
+// APK installs over the old one and keeps the app's data. Without it (local builds, forks) Android's
+// per-machine debug key is used.
+val signingPassword: String? = System.getenv("SIGNING_PASSWORD")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.muri.tripscout"
     compileSdk = 36
@@ -16,7 +21,22 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        if (signingPassword != null) {
+            create("stable") {
+                storeFile = rootProject.file("signing/muri-apps.p12")
+                storeType = "pkcs12"
+                storePassword = signingPassword
+                keyAlias = "muri"
+                keyPassword = signingPassword
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            if (signingPassword != null) signingConfig = signingConfigs.getByName("stable")
+        }
         release {
             // Minification off: the Anthropic SDK and Jackson rely on reflection.
             isMinifyEnabled = false
