@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "TripScout"
 include(":app")
+include(":carcore")
+include(":carlog")

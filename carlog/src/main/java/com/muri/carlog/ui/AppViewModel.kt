@@ -1,0 +1,378 @@
+package com.muri.carlog.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.muri.carlog.core.AppData
+import com.muri.carlog.core.CarAi
+import com.muri.carlog.core.Category
+import com.muri.carlog.core.IntervalSetting
+import com.muri.carlog.core.ReminderEngine
+import com.muri.carlog.core.ReminderSettings
+import com.muri.carlog.core.ScanResult
+import com.muri.carlog.core.ScheduleResearch
+import com.muri.carlog.core.ServiceRecord
+import com.muri.carlog.core.Vehicle
+import com.muri.carlog.core.VinDecoder
+import com.muri.carlog.notify.ReminderWorker
+import com.muri.carlog.storage.Store
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.LocalDate
+
+sealed interface Screen {
+    data object Vehicles : Screen
+    data class VehicleEdit(val vehicleId: String?) : Screen
+    data class VehicleDetail(val vehicleId: String) : Screen
+    data class Scan(val vehicleId: String) : Screen
+    data class RecordEdit(val vehicleId: String, val recordId: String?) : Screen
+    data class RecordDetail(val recordId: String) : Screen
+    data class Intervals(val vehicleId: String) : Screen
+    data object Settings : Screen
+}
+
+/** What the vehicle editor is working on, including Claude's read-out of a document or VIN. */
+data class VehicleDraft(val vehicle: Vehicle, val isNew: Boolean, val aiNote: String? = null)
+
+/** A service record being entered by hand or reviewed after a scan. */
+data class RecordDraft(
+    val record: ServiceRecord,
+    val isNew: Boolean,
+    val pages: List<File> = emptyList(),
+    val scan: ScanResult? = null,
+)
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    val store = Store(app)
+    private val history = ArrayDeque<Screen>()
+    private var job: Job? = null
+
+    var data by mutableStateOf(store.load())
+        private set
+    var screen by mutableStateOf<Screen>(Screen.Vehicles)
+        private set
+    var apiKey by mutableStateOf(store.apiKey)
+        private set
+    var model by mutableStateOf(store.model)
+        private set
+
+    /** Progress text while Claude works; null when idle. */
+    var busy by mutableStateOf<String?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+    var message by mutableStateOf<String?>(null)
+
+    var vehicleDraft by mutableStateOf<VehicleDraft?>(null)
+        private set
+    var recordDraft by mutableStateOf<RecordDraft?>(null)
+        private set
+    /** Pages collected on the scan screen before Claude reads them. */
+    var pages by mutableStateOf<List<File>>(emptyList())
+        private set
+
+    val hasAi: Boolean get() = apiKey.isNotBlank()
+    val reminderSettings: ReminderSettings get() = ReminderSettings(store.soonDays, store.soonKm)
+
+    // --- Navigation ------------------------------------------------------------------
+
+    fun open(target: Screen) {
+        history.addLast(screen)
+        screen = target
+    }
+
+    fun back() {
+        if (busy != null) cancelWork()
+        screen = history.removeLastOrNull() ?: Screen.Vehicles
+    }
+
+    private fun replace(target: Screen) {
+        screen = target
+    }
+
+    fun vehicle(id: String): Vehicle? = data.vehicles.firstOrNull { it.id == id }
+    fun record(id: String): ServiceRecord? = data.records.firstOrNull { it.id == id }
+    fun records(vehicleId: String): List<ServiceRecord> = data.recordsFor(vehicleId)
+    fun reminders(vehicle: Vehicle) = ReminderEngine.reminders(vehicle, data.records, LocalDate.now(), reminderSettings)
+
+    private fun commit(newData: AppData) {
+        data = newData
+        store.save(newData)
+    }
+
+    // --- Vehicles --------------------------------------------------------------------
+
+    fun startVehicleEdit(vehicleId: String?) {
+        val existing = vehicleId?.let(::vehicle)
+        vehicleDraft = VehicleDraft(existing ?: Vehicle(), isNew = existing == null)
+        open(Screen.VehicleEdit(vehicleId))
+    }
+
+    fun updateVehicleDraft(change: (Vehicle) -> Vehicle) {
+        vehicleDraft = vehicleDraft?.let { it.copy(vehicle = change(it.vehicle)) }
+    }
+
+    fun saveVehicle() {
+        val draft = vehicleDraft ?: return
+        var v = draft.vehicle.copy(vin = VinDecoder.normalize(draft.vehicle.vin).takeIf { draft.vehicle.vin.isNotBlank() }.orEmpty())
+        if (v.currentKm != null && v.currentKmDate == null) v = v.copy(currentKmDate = LocalDate.now())
+        commit(data.copy(vehicles = data.vehicles.filterNot { it.id == v.id } + v))
+        vehicleDraft = null
+        if (draft.isNew) {
+            history.clear()
+            history.addLast(Screen.Vehicles)
+            screen = Screen.VehicleDetail(v.id)
+        } else {
+            back()
+        }
+        ReminderWorker.runNow(getApplication())
+    }
+
+    fun deleteVehicle(id: String) {
+        data.records.filter { it.vehicleId == id }.forEach { store.deleteAttachments(it.id) }
+        commit(data.copy(vehicles = data.vehicles.filterNot { it.id == id }, records = data.records.filterNot { it.vehicleId == id }))
+        history.clear()
+        vehicleDraft = null
+        screen = Screen.Vehicles
+    }
+
+    fun updateKm(vehicleId: String, km: Int) {
+        val v = vehicle(vehicleId) ?: return
+        commit(data.copy(vehicles = data.vehicles.map { if (it.id == vehicleId) v.copy(currentKm = km, currentKmDate = LocalDate.now()) else it }))
+        ReminderWorker.runNow(getApplication())
+    }
+
+    /** Reads the VIN plate / registration certificate on the collected pages into the vehicle draft. */
+    fun readVehicleFromPages() {
+        val files = pages
+        if (files.isEmpty()) return
+        val vin = vehicleDraft?.vehicle?.vin?.takeIf { it.isNotBlank() }?.let { VinDecoder.decode(it) }
+        runAi("Claude bere dokument …") { ai ->
+            val info = ai.readVehicle(files.map(store::toAttachment), vin, LocalDate.now())
+            vehicleDraft = vehicleDraft?.let { d ->
+                d.copy(
+                    vehicle = info.applyTo(d.vehicle, LocalDate.now()),
+                    aiNote = info.rawText ?: listOf(info.notes, info.confidence.ifBlank { null }?.let { "Zanesljivost: $it" })
+                        .filter { !it.isNullOrBlank() }.joinToString("\n"),
+                )
+            }
+            clearPages()
+        }
+    }
+
+    /** Decodes the typed VIN: offline first, then Claude with web search for model and engine. */
+    fun decodeVin() {
+        val raw = vehicleDraft?.vehicle?.vin.orEmpty()
+        val info = VinDecoder.decode(raw)
+        if (!info.valid) {
+            error = info.problems.joinToString(" ")
+            return
+        }
+        updateVehicleDraft { v ->
+            v.copy(
+                vin = info.vin,
+                make = v.make.ifBlank { info.manufacturer?.substringBefore(" (").orEmpty() },
+                year = v.year ?: info.modelYearGuess,
+            )
+        }
+        val offline = "Brez povezave: ${info.summary()}" + when (info.checkDigitOk) {
+            false -> "\nKontrolna številka se ne ujema: preverite, ali je VIN pravilno vnesen."
+            else -> ""
+        }
+        vehicleDraft = vehicleDraft?.copy(aiNote = offline)
+        if (!hasAi) return
+        runAi("Claude išče podatke o VIN …") { ai ->
+            val result = ai.decodeVin(info, LocalDate.now())
+            vehicleDraft = vehicleDraft?.let { d ->
+                d.copy(
+                    vehicle = result.applyTo(d.vehicle, LocalDate.now()),
+                    aiNote = offline + "\n" + (result.rawText ?: result.notes),
+                )
+            }
+        }
+    }
+
+    // --- Scanned pages ---------------------------------------------------------------
+
+    fun addPage(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) { store.importPage(uri) }
+                pages = pages + file
+            } catch (e: Exception) {
+                error = "Strani ni bilo mogoče dodati: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
+    fun removePage(file: File) {
+        pages = pages - file
+        file.delete()
+    }
+
+    fun clearPages() {
+        pages = emptyList()
+    }
+
+    // --- Service records -------------------------------------------------------------
+
+    fun startScan(vehicleId: String) {
+        clearPages()
+        open(Screen.Scan(vehicleId))
+    }
+
+    fun analyzePages(vehicleId: String) {
+        val v = vehicle(vehicleId) ?: return
+        val files = pages
+        if (files.isEmpty()) return
+        runAi("Claude bere servisni dokument …") { ai ->
+            val scan = ai.readServiceDocument(files.map(store::toAttachment), v, LocalDate.now())
+            recordDraft = RecordDraft(scan.record, isNew = true, pages = files, scan = scan)
+            pages = emptyList()
+            replace(Screen.RecordEdit(vehicleId, null))
+        }
+    }
+
+    /** Saves the pages without Claude and lets the user type the record. */
+    fun manualFromPages(vehicleId: String) {
+        recordDraft = RecordDraft(ServiceRecord(vehicleId = vehicleId, date = LocalDate.now()), isNew = true, pages = pages)
+        pages = emptyList()
+        replace(Screen.RecordEdit(vehicleId, null))
+    }
+
+    fun startRecordEdit(vehicleId: String, recordId: String?) {
+        val existing = recordId?.let(::record)
+        val km = vehicle(vehicleId)?.currentKm
+        recordDraft = RecordDraft(existing ?: ServiceRecord(vehicleId = vehicleId, date = LocalDate.now(), km = km), isNew = existing == null)
+        open(Screen.RecordEdit(vehicleId, recordId))
+    }
+
+    fun updateRecordDraft(change: (ServiceRecord) -> ServiceRecord) {
+        recordDraft = recordDraft?.let { it.copy(record = change(it.record)) }
+    }
+
+    fun saveRecord() {
+        val draft = recordDraft ?: return
+        val stored = if (draft.pages.isNotEmpty()) store.keepPages(draft.record.id, draft.pages) else emptyList()
+        val record = draft.record.copy(attachments = draft.record.attachments + stored)
+        commit(data.copy(records = data.records.filterNot { it.id == record.id } + record))
+        recordDraft = null
+        message = "Zapis shranjen."
+        screen = history.removeLastOrNull() ?: Screen.Vehicles
+        if (screen !is Screen.VehicleDetail && screen !is Screen.RecordDetail) {
+            screen = Screen.VehicleDetail(record.vehicleId)
+        }
+        ReminderWorker.runNow(getApplication())
+    }
+
+    fun deleteRecord(id: String) {
+        val r = record(id) ?: return
+        store.deleteAttachments(id)
+        commit(data.copy(records = data.records.filterNot { it.id == id }))
+        history.clear()
+        history.addLast(Screen.Vehicles)
+        screen = Screen.VehicleDetail(r.vehicleId)
+    }
+
+    fun discardRecordDraft() {
+        recordDraft?.pages?.forEach { it.delete() }
+        recordDraft = null
+        back()
+    }
+
+    // --- Intervals -------------------------------------------------------------------
+
+    fun setInterval(vehicleId: String, category: Category, setting: IntervalSetting?) {
+        val v = vehicle(vehicleId) ?: return
+        val intervals = if (setting == null) v.intervals - category else v.intervals + (category to setting)
+        commit(data.copy(vehicles = data.vehicles.map { if (it.id == vehicleId) v.copy(intervals = intervals) else it }))
+    }
+
+    fun researchSchedule(vehicleId: String) {
+        val v = vehicle(vehicleId) ?: return
+        val km = ReminderEngine.estimateKm(v, records(vehicleId), LocalDate.now())
+        val perYear = km?.kmPerDay?.let { (it * 365).toInt() }
+        runAi("Claude raziskuje servisne intervale za ${v.title} …") { ai ->
+            val result = ai.researchSchedule(v, perYear, LocalDate.now())
+            if (result.intervals.isEmpty()) {
+                error = "Claude ni vrnil intervalov." + (result.rawText?.let { "\n\n$it" } ?: "")
+                return@runAi
+            }
+            val current = vehicle(vehicleId) ?: return@runAi
+            // Intervals the user set by hand stay; Claude's research fills in the rest.
+            val manual = current.intervals.filterValues { it.source == "ročno" }
+            val updated = current.copy(
+                intervals = result.intervals + manual,
+                scheduleResearch = ScheduleResearch(LocalDate.now(), result.summary, result.sources),
+            )
+            commit(data.copy(vehicles = data.vehicles.map { if (it.id == vehicleId) updated else it }))
+            message = "Intervali posodobljeni za ${v.title}."
+            ReminderWorker.runNow(getApplication())
+        }
+    }
+
+    // --- Settings & backup -----------------------------------------------------------
+
+    fun saveSettings(key: String, newModel: String, soonDays: Int, soonKm: Int) {
+        store.apiKey = key
+        store.model = newModel
+        store.soonDays = soonDays
+        store.soonKm = soonKm
+        apiKey = store.apiKey
+        model = store.model
+        back()
+    }
+
+    fun exportJson(): String = data.encode()
+
+    fun importJson(text: String) {
+        try {
+            val imported = AppData.decode(text)
+            commit(imported)
+            message = "Uvoženo: ${imported.vehicles.size} vozil, ${imported.records.size} zapisov."
+            ReminderWorker.runNow(getApplication())
+        } catch (e: Exception) {
+            error = "Datoteke ni bilo mogoče uvoziti: ${e.message}"
+        }
+    }
+
+    fun kmPerYear(vehicleId: String): Int? {
+        val v = vehicle(vehicleId) ?: return null
+        val est = ReminderEngine.estimateKm(v, records(vehicleId), LocalDate.now()) ?: return null
+        return est.kmPerDay?.let { (it * 365).toInt() }
+    }
+
+    // --- Claude plumbing -------------------------------------------------------------
+
+    private fun runAi(progress: String, block: suspend (CarAi) -> Unit) {
+        if (!hasAi) {
+            error = "Za branje dokumentov s Claude vnesite Anthropic API ključ v Nastavitvah."
+            return
+        }
+        job?.cancel()
+        busy = progress
+        job = viewModelScope.launch {
+            try {
+                block(CarAi(apiKey, model))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "Napaka: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    fun cancelWork() {
+        job?.cancel()
+        busy = null
+    }
+}

@@ -1,0 +1,145 @@
+package com.muri.carlog.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.muri.carlog.notify.ReminderWorker
+import java.time.LocalDate
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: AppViewModel) {
+    val context = LocalContext.current
+    var key by remember { mutableStateOf(vm.apiKey) }
+    var model by remember { mutableStateOf(vm.model) }
+    var soonDays by remember { mutableStateOf<Int?>(vm.store.soonDays) }
+    var soonKm by remember { mutableStateOf<Int?>(vm.store.soonKm) }
+    var pendingImport by remember { mutableStateOf<String?>(null) }
+
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)!!.use { it.write(vm.exportJson().toByteArray()) }
+            }.onSuccess { vm.message = "Varnostna kopija shranjena." }
+                .onFailure { vm.error = "Izvoz ni uspel: ${it.message}" }
+        }
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+                .onSuccess { pendingImport = it }
+                .onFailure { vm.error = "Datoteke ni mogoče prebrati: ${it.message}" }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Nastavitve") },
+                navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Nazaj") } },
+            )
+        },
+    ) { padding ->
+        AppDialogs(vm)
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Claude (branje dokumentov)", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Z Anthropic API ključem Claude prebere prometno dovoljenje, VIN, servisne naloge in račune ter poišče " +
+                    "servisne intervale proizvajalca. Brez ključa aplikacija deluje z ročnim vnosom in splošnimi intervali.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedTextField(
+                value = key, onValueChange = { key = it },
+                label = { Text("Anthropic API ključ") },
+                placeholder = { Text("sk-ant-…") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = model, onValueChange = { model = it },
+                label = { Text("Model") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "Stroški gredo na vaš Anthropic račun: branje enega dokumenta stane nekaj centov, raziskava intervalov " +
+                    "(s spletnim iskanjem) nekoliko več. V konzoli Anthropic nastavite mesečno omejitev porabe.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "Ključ je shranjen samo v zasebnem prostoru te aplikacije na tem telefonu. Uporabite ločen ključ z nizko omejitvijo.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+
+            Text("Opomniki", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField("Opozori dni prej", soonDays, { soonDays = it }, Modifier.weight(1f), suffix = "dni")
+                NumberField("Opozori km prej", soonKm, { soonKm = it }, Modifier.weight(1f), suffix = "km")
+            }
+            OutlinedButton(onClick = {
+                val ok = ReminderWorker.notify(context, "test", "Avto Dnevnik", listOf("Preizkus obvestila"))
+                if (!ok) vm.error = "Obvestila niso dovoljena. Vklopite jih v nastavitvah telefona za Avto Dnevnik."
+            }) { Text("Preizkusi obvestilo") }
+
+            Text("Varnostna kopija", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Vsi podatki so samo na tem telefonu. Izvoz shrani vozila in zgodovino v datoteko JSON (brez skeniranih slik). " +
+                    "Shranite jo npr. na Google Drive ali OneDrive.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { export.launch("avto-dnevnik-${LocalDate.now()}.json") }) { Text("Izvozi") }
+                OutlinedButton(onClick = { import.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Uvozi") }
+            }
+
+            Button(
+                onClick = { vm.saveSettings(key, model, (soonDays ?: 30).coerceIn(1, 365), (soonKm ?: 1500).coerceIn(100, 50_000)) },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp),
+            ) { Text("Shrani") }
+        }
+    }
+
+    pendingImport?.let { text ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Uvozim varnostno kopijo?") },
+            text = { Text("Uvoz zamenja VSE trenutne podatke v aplikaciji s podatki iz datoteke. Skenirane slike obstoječih zapisov ostanejo le, če so v kopiji isti zapisi.") },
+            confirmButton = { TextButton(onClick = { pendingImport = null; vm.importJson(text) }) { Text("Zamenjaj podatke") } },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Prekliči") } },
+        )
+    }
+}

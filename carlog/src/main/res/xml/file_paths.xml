@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Photos taken with the camera land here before they are processed. -->
+    <cache-path name="camera" path="camera/" />
+    <!-- Scanned documents, so they can be opened in an external viewer. -->
+    <files-path name="attachments" path="attachments/" />
+    <cache-path name="scans" path="scans/" />
+</paths>

@@ -22,9 +22,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        run: ./gradlew --no-daemon testDebugUnitTest :carcore:test
 
-      - name: Build debug APK
+      - name: Build debug APKs
         run: ./gradlew --no-daemon assembleDebug
 
       - uses: actions/upload-artifact@v7
@@ -32,16 +32,23 @@ jobs:
           name: TripScout-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      # Publishes the APK under a fixed "latest" release so it has a stable download link:
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AvtoDnevnik-debug-apk
+          path: carlog/build/outputs/apk/debug/carlog-debug.apk
+
+      # Publishes the APKs under a fixed "latest" release so they have stable download links:
       # https://github.com/<owner>/<repo>/releases/download/latest/TripScout.apk
-      - name: Publish APK to the "latest" release
+      # https://github.com/<owner>/<repo>/releases/download/latest/AvtoDnevnik.apk
+      - name: Publish APKs to the "latest" release
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk TripScout.apk
+          cp carlog/build/outputs/apk/debug/carlog-debug.apk AvtoDnevnik.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest TripScout.apk \
+          gh release create latest TripScout.apk AvtoDnevnik.apk \
             --target "${{ github.sha }}" \
-            --title "Trip Scout (latest build)" \
-            --notes "Debug build from ${{ github.ref_name }} @ ${GITHUB_SHA::7}. Download TripScout.apk on your phone and open it to install."
+            --title "Trip Scout + Avto Dnevnik (latest build)" \
+            --notes "Debug build from ${{ github.ref_name }} @ ${GITHUB_SHA::7}. Download TripScout.apk or AvtoDnevnik.apk on your phone and open it to install."
