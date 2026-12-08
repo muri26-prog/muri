@@ -19,6 +19,12 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+
+        // Phones are ARM. Leaving out x86/x86_64 (emulators, a few tablets) roughly halves the APK,
+        // because the bundled ML Kit OCR model ships native code per architecture.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
