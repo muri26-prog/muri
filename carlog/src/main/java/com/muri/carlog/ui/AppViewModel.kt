@@ -18,6 +18,8 @@ import com.muri.carlog.core.ScheduleResearch
 import com.muri.carlog.core.ServiceRecord
 import com.muri.carlog.core.Vehicle
 import com.muri.carlog.core.VinDecoder
+import com.muri.carlog.core.VinLookup
+import com.muri.carlog.core.VpicClient
 import com.muri.carlog.notify.ReminderWorker
 import com.muri.carlog.storage.Store
 import kotlinx.coroutines.CancellationException
@@ -167,7 +169,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Decodes the typed VIN: offline first, then Claude with web search for model and engine. */
+    /** Decodes the typed VIN: offline, then the free NHTSA database, then Claude (if a key is set). */
     fun decodeVin() {
         val raw = vehicleDraft?.vehicle?.vin.orEmpty()
         val info = VinDecoder.decode(raw)
@@ -187,22 +189,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (info.yearUncertain) append("\nLetnik iz 10. znaka pri evropskih znamkah ni vedno zanesljiv; preverite ga na prometnem dovoljenju (polje B).")
             if (info.checkDigitOk == false) append("\nKontrolna številka se ne ujema: preverite, ali je VIN pravilno vnesen.")
         }
-        if (!hasAi) {
-            // Without a key only the offline decode is possible; say so instead of silently stopping.
-            vehicleDraft = vehicleDraft?.copy(
-                aiNote = offline + "\n\nModel, motor in menjalnik poišče Claude: vnesite Anthropic API ključ v Nastavitvah " +
-                    "in znova tapnite Dekodiraj. Lahko pa slikate prometno dovoljenje.",
-            )
-            return
-        }
         vehicleDraft = vehicleDraft?.copy(aiNote = offline)
-        runAi("Claude išče podatke o VIN …") { ai ->
-            val result = ai.decodeVin(info, LocalDate.now())
-            vehicleDraft = vehicleDraft?.let { d ->
-                d.copy(
-                    vehicle = result.applyTo(d.vehicle, LocalDate.now()),
-                    aiNote = offline + "\n" + (result.rawText ?: result.notes),
-                )
+        job?.cancel()
+        busy = "Iščem VIN v spletni bazi …"
+        job = viewModelScope.launch {
+            var note = offline
+            try {
+                // 1) Free online database, no key needed.
+                val online = try {
+                    VpicClient.lookup(info.vin)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    VinLookup(null, "Spletna baza ni dosegljiva (${e.message ?: e.javaClass.simpleName}).")
+                }
+                note += "\n\nSpletna baza: ${online.message}"
+                online.info?.let { found ->
+                    vehicleDraft = vehicleDraft?.let { d -> d.copy(vehicle = found.applyTo(d.vehicle, LocalDate.now())) }
+                }
+                vehicleDraft = vehicleDraft?.copy(aiNote = note)
+
+                // 2) Claude with web search, only when a key is set.
+                if (hasAi) {
+                    busy = "Claude išče podatke o VIN …"
+                    val result = CarAi(apiKey, model).decodeVin(info, LocalDate.now())
+                    note += "\n\nClaude: " + (result.rawText ?: result.notes)
+                    vehicleDraft = vehicleDraft?.let { d -> d.copy(vehicle = result.applyTo(d.vehicle, LocalDate.now()), aiNote = note) }
+                } else if (online.info.let { it == null || it.model.isBlank() || it.engine.isBlank() }) {
+                    note += "\n\nZa vozila z evropskega trga tapnite \"Preveri v brskalniku\" (VIN se kopira) " +
+                        "ali slikajte prometno dovoljenje."
+                    vehicleDraft = vehicleDraft?.copy(aiNote = note)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                vehicleDraft = vehicleDraft?.copy(aiNote = note)
+                error = "Napaka: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy = null
             }
         }
     }

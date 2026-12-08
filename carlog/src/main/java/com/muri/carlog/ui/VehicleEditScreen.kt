@@ -1,5 +1,13 @@
 package com.muri.carlog.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import com.muri.carlog.core.VinDecoder
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,12 +41,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VehicleEditScreen(vm: AppViewModel, draft: VehicleDraft) {
     val v = draft.vehicle
+    val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
     // Pages collected here are only for reading vehicle data; drop leftovers when leaving.
     DisposableEffect(Unit) { onDispose { vm.clearPages() } }
@@ -79,6 +89,9 @@ fun VehicleEditScreen(vm: AppViewModel, draft: VehicleDraft) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                     Text(note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
                 }
+            }
+            if (v.vin.length >= 11) {
+                TextButton(onClick = { openVinInBrowser(context, v.vin) }) { Text("Preveri v brskalniku") }
             }
 
             SectionTitle("Vozilo")
@@ -132,5 +145,18 @@ fun VehicleEditScreen(vm: AppViewModel, draft: VehicleDraft) {
             confirmButton = { TextButton(onClick = { vm.deleteVehicle(v.id) }) { Text("Izbriši") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Prekliči") } },
         )
+    }
+}
+
+/** Copies the VIN and opens a web search for it, where free VIN decoder sites show up. */
+private fun openVinInBrowser(context: Context, vin: String) {
+    val clean = VinDecoder.normalize(vin)
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("VIN", clean))
+    Toast.makeText(context, "VIN kopiran", Toast.LENGTH_SHORT).show()
+    val uri = Uri.parse("https://www.google.com/search?q=" + Uri.encode("VIN decoder $clean"))
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "Ni brskalnika.", Toast.LENGTH_SHORT).show()
     }
 }
