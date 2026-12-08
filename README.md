@@ -1,3 +1,7 @@
+> This repository holds two Android apps: **Trip Scout** (below) and **Avto Dnevnik**, a car maintenance log
+> with VIN and service-document scanning (see [carlog/README.md](carlog/README.md), in Slovenian).
+> APK: https://github.com/muri26-prog/muri/releases/download/latest/AvtoDnevnik.apk
+
 # Trip Scout (Android)
 
 Enter the places you'll visit and the dates you'll be there. For **every day and every place**,

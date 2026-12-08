@@ -54,7 +54,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 lastDate == null || lastStatus != r.status.name || ChronoUnit.DAYS.between(lastDate, today) >= REPEAT_DAYS
             }
             if (fresh.isEmpty()) continue
-            if (notify(ctx, vehicle.id, vehicle.title, due.map { "${it.status.label}: ${it.title}" })) {
+            if (postNotification(ctx, vehicle.id, vehicle.title, due.map { "${it.status.label}: ${it.title}" })) {
                 prefs.edit().apply { fresh.forEach { putString("${vehicle.id}/${it.key}", "${it.status.name}|$today") } }.apply()
             }
         }
@@ -89,7 +89,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
 
         /** Returns false when notifications are not allowed. */
-        fun notify(context: Context, vehicleId: String, title: String, lines: List<String>): Boolean {
+        fun postNotification(context: Context, vehicleId: String, title: String, lines: List<String>): Boolean {
             if (Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) return false

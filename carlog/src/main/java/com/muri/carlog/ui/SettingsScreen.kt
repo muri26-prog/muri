@@ -46,7 +46,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var soonKm by remember { mutableStateOf<Int?>(vm.store.soonKm) }
     var pendingImport by remember { mutableStateOf<String?>(null) }
 
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)!!.use { it.write(vm.exportJson().toByteArray()) }
@@ -54,7 +54,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 .onFailure { vm.error = "Izvoz ni uspel: ${it.message}" }
         }
     }
-    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
                 .onSuccess { pendingImport = it }
@@ -111,7 +111,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 NumberField("Opozori km prej", soonKm, { soonKm = it }, Modifier.weight(1f), suffix = "km")
             }
             OutlinedButton(onClick = {
-                val ok = ReminderWorker.notify(context, "test", "Avto Dnevnik", listOf("Preizkus obvestila"))
+                val ok = ReminderWorker.postNotification(context, "test", "Avto Dnevnik", listOf("Preizkus obvestila"))
                 if (!ok) vm.error = "Obvestila niso dovoljena. Vklopite jih v nastavitvah telefona za Avto Dnevnik."
             }) { Text("Preizkusi obvestilo") }
 
@@ -122,8 +122,8 @@ fun SettingsScreen(vm: AppViewModel) {
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { export.launch("avto-dnevnik-${LocalDate.now()}.json") }) { Text("Izvozi") }
-                OutlinedButton(onClick = { import.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Uvozi") }
+                OutlinedButton(onClick = { exporter.launch("avto-dnevnik-${LocalDate.now()}.json") }) { Text("Izvozi") }
+                OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Uvozi") }
             }
 
             Button(

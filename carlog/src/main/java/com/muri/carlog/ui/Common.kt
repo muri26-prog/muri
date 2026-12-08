@@ -160,6 +160,7 @@ fun DateField(label: String, value: LocalDate?, onChange: (LocalDate?) -> Unit, 
 @Composable
 fun NumberField(label: String, value: Int?, onChange: (Int?) -> Unit, modifier: Modifier = Modifier, suffix: String? = null) {
     var text by remember(value) { mutableStateOf(value?.toString().orEmpty()) }
+    val suffixContent: (@Composable () -> Unit)? = if (suffix == null) null else @Composable { Text(suffix) }
     OutlinedTextField(
         value = text,
         onValueChange = { input ->
@@ -169,7 +170,7 @@ fun NumberField(label: String, value: Int?, onChange: (Int?) -> Unit, modifier: 
         },
         label = { Text(label) },
         singleLine = true,
-        suffix = suffix?.let { { Text(it) } },
+        suffix = suffixContent,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = modifier.fillMaxWidth(),
     )
