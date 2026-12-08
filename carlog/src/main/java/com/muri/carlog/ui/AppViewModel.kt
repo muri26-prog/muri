@@ -179,15 +179,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             v.copy(
                 vin = info.vin,
                 make = v.make.ifBlank { info.manufacturer?.substringBefore(" (").orEmpty() },
-                year = v.year ?: info.modelYearGuess,
+                year = v.year ?: info.modelYearGuess.takeUnless { info.yearUncertain },
             )
         }
-        val offline = "Brez povezave: ${info.summary()}" + when (info.checkDigitOk) {
-            false -> "\nKontrolna številka se ne ujema: preverite, ali je VIN pravilno vnesen."
-            else -> ""
+        val offline = buildString {
+            append("Brez povezave: ${info.summary()}")
+            if (info.yearUncertain) append("\nLetnik iz 10. znaka pri evropskih znamkah ni vedno zanesljiv; preverite ga na prometnem dovoljenju (polje B).")
+            if (info.checkDigitOk == false) append("\nKontrolna številka se ne ujema: preverite, ali je VIN pravilno vnesen.")
+        }
+        if (!hasAi) {
+            // Without a key only the offline decode is possible; say so instead of silently stopping.
+            vehicleDraft = vehicleDraft?.copy(
+                aiNote = offline + "\n\nModel, motor in menjalnik poišče Claude: vnesite Anthropic API ključ v Nastavitvah " +
+                    "in znova tapnite Dekodiraj. Lahko pa slikate prometno dovoljenje.",
+            )
+            return
         }
         vehicleDraft = vehicleDraft?.copy(aiNote = offline)
-        if (!hasAi) return
         runAi("Claude išče podatke o VIN …") { ai ->
             val result = ai.decodeVin(info, LocalDate.now())
             vehicleDraft = vehicleDraft?.let { d ->

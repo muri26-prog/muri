@@ -20,6 +20,9 @@ data class VinInfo(
         country?.let { append(" · ").append(it) }
         modelYearGuess?.let { append(" · letnik verjetno ").append(it) }
     }
+
+    /** European makers are not required to put the model year in character 10 (Ford EU, older Mercedes, ...). */
+    val yearUncertain: Boolean get() = region == "Evropa" && modelYearGuess != null
 }
 
 /**
