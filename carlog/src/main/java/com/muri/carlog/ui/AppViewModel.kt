@@ -17,7 +17,11 @@ import com.muri.carlog.core.ScanResult
 import com.muri.carlog.core.ScheduleResearch
 import com.muri.carlog.core.ServiceRecord
 import com.muri.carlog.core.Vehicle
+import com.muri.carlog.core.NhtsaSafety
 import com.muri.carlog.core.OcrParser
+import com.muri.carlog.core.SafetyReport
+import com.muri.carlog.core.VehicleInsights
+import com.muri.carlog.core.fmt
 import com.muri.carlog.core.VinDecoder
 import com.muri.carlog.core.VinLookup
 import com.muri.carlog.core.VpicClient
@@ -139,8 +143,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val draft = vehicleDraft ?: return
         var v = draft.vehicle.copy(vin = VinDecoder.normalize(draft.vehicle.vin).takeIf { draft.vehicle.vin.isNotBlank() }.orEmpty())
         if (v.currentKm != null && v.currentKmDate == null) v = v.copy(currentKmDate = LocalDate.now())
+        val old = vehicle(v.id)
+        // A safety check may have finished while the editor was open: keep its result.
+        v = v.copy(insights = old?.insights ?: v.insights)
         commit(data.copy(vehicles = data.vehicles.filterNot { it.id == v.id } + v))
         vehicleDraft = null
+        val modelChanged = old == null || old.make != v.make || old.model != v.model || old.year != v.year
+        if (modelChanged && v.make.isNotBlank() && v.model.isNotBlank() && safetyYear(v) != null) {
+            checkSafetyInBackground(v.id)
+        }
         if (draft.isNew) {
             history.clear()
             history.addLast(Screen.Vehicles)
@@ -196,8 +207,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val text = ocr.read(files)
             val info = OcrParser.parseVehicle(text, LocalDate.now())
             var note = info.notes
-            if (info.vin.isNotBlank()) note += "\nVIN: ${info.vin} (${VinDecoder.decode(info.vin).summary()})"
-            vehicleDraft = vehicleDraft?.let { d -> d.copy(vehicle = info.applyTo(d.vehicle, LocalDate.now()), aiNote = note) }
+            val decoded = info.vin.takeIf { it.isNotBlank() }?.let { VinDecoder.decode(it) }
+            if (decoded != null) note += "\nVIN: ${info.vin} (${decoded.summary()})"
+            vehicleDraft = vehicleDraft?.let { d ->
+                val read = info.applyTo(d.vehicle, LocalDate.now())
+                d.copy(
+                    vehicle = read.copy(
+                        model = read.model.ifBlank { decoded?.model.orEmpty() },
+                        variant = read.variant.ifBlank { decoded?.generation.orEmpty() },
+                    ),
+                    aiNote = note,
+                )
+            }
             if (info.vin.isNotBlank() && (info.model.isBlank() || info.powerKw == null)) {
                 busy = "Iščem VIN v spletni bazi …"
                 val online = try {
@@ -231,6 +252,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         transmission = v.transmission.ifBlank { f.transmission },
     )
 
+    // --- Recalls and known faults ------------------------------------------------------
+
+    private fun safetyYear(v: Vehicle): Int? = v.year ?: v.firstRegistration?.year
+
+    /** Free check (NHTSA recalls and owner complaints), with a progress dialog. */
+    fun checkSafety(vehicleId: String) {
+        val v = vehicle(vehicleId) ?: return
+        val year = safetyYear(v)
+        if (v.make.isBlank() || v.model.isBlank() || year == null) {
+            error = "Za preverjanje vnesite znamko, model in letnik vozila."
+            return
+        }
+        runLocal("Preverjam odpoklice in pritožbe lastnikov …") {
+            val report = NhtsaSafety.check(v.make, v.model, year)
+            storeSafety(vehicleId, report)
+            message = "Najdeno: ${report.recalls.size} odpoklicev, ${report.issues.size} znanih težav."
+        }
+    }
+
+    private fun checkSafetyInBackground(vehicleId: String) {
+        val v = vehicle(vehicleId) ?: return
+        val year = safetyYear(v) ?: return
+        viewModelScope.launch {
+            runCatching { NhtsaSafety.check(v.make, v.model, year) }.getOrNull()?.let { storeSafety(vehicleId, it) }
+        }
+    }
+
+    /** Replaces what NHTSA returned before; findings of the AI research stay. */
+    private fun storeSafety(vehicleId: String, report: SafetyReport) {
+        val current = vehicle(vehicleId) ?: return
+        val old = current.insights
+        val keep = { source: String -> !source.startsWith("NHTSA") }
+        val insights = VehicleInsights(
+            updated = LocalDate.now(),
+            recalls = report.recalls + old?.recalls.orEmpty().filter { keep(it.source) },
+            issues = report.issues + old?.issues.orEmpty().filter { keep(it.source) },
+            notes = report.notes + old?.notes.orEmpty().filterNot { it.startsWith("NHTSA") },
+            summary = old?.summary.orEmpty(),
+            dismissed = old?.dismissed.orEmpty(),
+        )
+        commit(data.copy(vehicles = data.vehicles.map { if (it.id == vehicleId) current.copy(insights = insights) else it }))
+        ReminderWorker.runNow(getApplication())
+    }
+
+    /** Forums, reliability reports and EU recall databases via the AI's web search (needs a key). */
+    fun researchIssues(vehicleId: String) {
+        val v = vehicle(vehicleId) ?: return
+        val km = ReminderEngine.estimateKm(v, records(vehicleId), LocalDate.now())?.km
+        runAi("$aiName išče znane težave in odpoklice za ${v.title} …") { ai ->
+            val result = ai.researchIssues(v, km, LocalDate.now())
+            val raw = result.rawText
+            if (raw != null) {
+                error = "$aiName ni vrnil berljivega odgovora.\n\n${raw.take(800)}"
+                return@runAi
+            }
+            val current = vehicle(vehicleId) ?: return@runAi
+            val old = current.insights
+            val fromNhtsa = { source: String -> source.startsWith("NHTSA") }
+            val insights = VehicleInsights(
+                updated = LocalDate.now(),
+                recalls = old?.recalls.orEmpty().filter { fromNhtsa(it.source) } + result.recalls,
+                issues = old?.issues.orEmpty().filter { fromNhtsa(it.source) } + result.issues,
+                notes = old?.notes.orEmpty().filter { it.startsWith("NHTSA") } +
+                    "$aiName: ${result.issues.size} znanih težav, ${result.recalls.size} odpoklicev (${fmt(LocalDate.now())}).",
+                summary = result.summary,
+                dismissed = old?.dismissed.orEmpty(),
+            )
+            commit(data.copy(vehicles = data.vehicles.map { if (it.id == vehicleId) current.copy(insights = insights) else it }))
+            message = "Najdeno: ${result.issues.size} znanih težav, ${result.recalls.size} odpoklicev."
+            ReminderWorker.runNow(getApplication())
+        }
+    }
+
+    /** Marks a recall/known-fault reminder as checked, so it stops showing. */
+    fun dismissInsight(vehicleId: String, key: String) {
+        val v = vehicle(vehicleId) ?: return
+        val insights = v.insights ?: return
+        commit(data.copy(vehicles = data.vehicles.map { if (it.id == vehicleId) v.copy(insights = insights.copy(dismissed = insights.dismissed + key)) else it }))
+    }
+
     /** Decodes the typed VIN: offline, then the free NHTSA database, then Claude (if a key is set). */
     fun decodeVin() {
         val raw = vehicleDraft?.vehicle?.vin.orEmpty()
@@ -243,6 +344,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             v.copy(
                 vin = info.vin,
                 make = v.make.ifBlank { info.manufacturer?.substringBefore(" (").orEmpty() },
+                model = v.model.ifBlank { info.model.orEmpty() },
+                variant = v.variant.ifBlank { info.generation.orEmpty() },
                 year = v.year ?: info.modelYearGuess.takeUnless { info.yearUncertain },
             )
         }
@@ -250,6 +353,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             append("Brez povezave: ${info.summary()}")
             if (info.yearUncertain) append("\nLetnik iz 10. znaka pri evropskih znamkah ni vedno zanesljiv; preverite ga na prometnem dovoljenju (polje B).")
             if (info.checkDigitOk == false) append("\nKontrolna številka se ne ujema: preverite, ali je VIN pravilno vnesen.")
+            if (info.model != null) append("\nModel prepoznan iz kode proizvajalca v VIN.")
+            if (info.region == "Evropa") append("\nOznaka motorja pri evropskih vozilih ni zapisana v VIN. Pri VW, Audi, Škoda, Seat je na nalepki s podatki vozila (servisna knjižica ali prostor za rezervno kolo).")
         }
         vehicleDraft = vehicleDraft?.copy(aiNote = offline)
         job?.cancel()

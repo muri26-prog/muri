@@ -118,6 +118,8 @@ object ReminderEngine {
                 }
             }
 
+        vehicle.insights?.let { out += insightReminders(it, km?.km) }
+
         if (km != null && ChronoUnit.DAYS.between(km.lastReadingDate, today) > settings.kmStaleDays) {
             out += Reminder(
                 key = "km-stale", title = "Posodobite stanje kilometrov",
@@ -134,6 +136,56 @@ object ReminderEngine {
         }
 
         return out.sortedWith(compareBy<Reminder> { it.status.rank }.thenBy { it.dueDate ?: LocalDate.MAX })
+    }
+
+    /**
+     * Recalls to check at the dealer, and known faults whose typical mileage the car is reaching
+     * (from 10 000 km before the range to its end). Items the user marked as checked are skipped.
+     */
+    fun insightReminders(insights: VehicleInsights, km: Int?): List<Reminder> {
+        val out = mutableListOf<Reminder>()
+        if (insights.recalls.isNotEmpty()) {
+            val key = "recalls-" + insights.recalls.map { it.id }.sorted().joinToString().hashCode().toUInt().toString(16)
+            if (key !in insights.dismissed) {
+                val names = insights.recalls.take(4).joinToString("; ") { it.component.ifBlank { it.id }.substringBefore(':').lowercase() }
+                out += Reminder(
+                    key = key,
+                    title = "Odpoklici: ${insights.recalls.size} za ta model",
+                    detail = "Pri pooblaščenem servisu po VIN preverite, ali so bili opravljeni ($names" +
+                        (if (insights.recalls.size > 4) " …" else "") + "). Podrobnosti so v zavihku Težave.",
+                    status = Status.CHECK,
+                )
+            }
+        }
+        if (km != null) {
+            insights.issues
+                .filter { it.key !in insights.dismissed }
+                .filter { i ->
+                    val from = i.kmFrom ?: return@filter false
+                    val to = i.kmTo ?: (from + 40_000)
+                    km in (from - 10_000)..to
+                }
+                .sortedWith(compareBy<KnownIssue> { severityRank(it.severity) }.thenByDescending { it.reports ?: 0 })
+                .distinctBy { it.key } // the same fault from NHTSA and from the AI
+                .take(5)
+                .forEach { i ->
+                    val range = if (i.kmTo != null && i.kmTo != i.kmFrom) "${fmtKm(i.kmFrom)} do ${fmtKm(i.kmTo)}" else "okoli ${fmtKm(i.kmFrom)}"
+                    out += Reminder(
+                        key = i.key,
+                        title = "Znana težava: ${i.title}",
+                        detail = "Pri tem modelu se pogosto pojavi pri $range (vir: ${i.source}). " +
+                            "Ob naslednjem servisu naj preverijo.",
+                        status = Status.CHECK,
+                    )
+                }
+        }
+        return out
+    }
+
+    private fun severityRank(s: String) = when (s.lowercase()) {
+        "visoka", "high" -> 0
+        "srednja", "medium" -> 1
+        else -> 2
     }
 
     private fun intervalReminder(

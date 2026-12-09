@@ -96,11 +96,13 @@ fun VehicleDetailScreen(vm: AppViewModel, vehicle: Vehicle) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Opomniki") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Zgodovina") })
-                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Podatki") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Težave") })
+                Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Podatki") })
             }
             when (tab) {
                 0 -> RemindersTab(vm, vehicle)
                 1 -> HistoryTab(vm, vehicle)
+                2 -> IssuesTab(vm, vehicle)
                 else -> DataTab(vm, vehicle)
             }
         }
@@ -130,7 +132,11 @@ private fun RemindersTab(vm: AppViewModel, vehicle: Vehicle) {
         if (shown.isEmpty()) {
             item { Text("Ni zapadlih opravil.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp)) }
         }
-        items(shown, key = { it.key }) { ReminderCard(it, vehicle) }
+        items(shown, key = { it.key }) { r ->
+            ReminderCard(r, vehicle, onChecked = if (r.key.startsWith("issue-") || r.key.startsWith("recalls-")) {
+                { vm.dismissInsight(vehicle.id, r.key) }
+            } else null)
+        }
         item {
             TextButton(onClick = { showAll = !showAll }) {
                 Text(if (showAll) "Prikaži samo opravila, ki zahtevajo pozornost" else "Prikaži vse (tudi v redu in brez podatkov)")
@@ -165,7 +171,7 @@ private fun KmCard(vm: AppViewModel, vehicle: Vehicle, estimate: Int?, perDay: D
 }
 
 @Composable
-private fun ReminderCard(r: Reminder, vehicle: Vehicle) {
+private fun ReminderCard(r: Reminder, vehicle: Vehicle, onChecked: (() -> Unit)? = null) {
     val context = LocalContext.current
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -180,6 +186,9 @@ private fun ReminderCard(r: Reminder, vehicle: Vehicle) {
                 TextButton(onClick = { addToCalendar(context, "${vehicle.title}: ${r.title}", r.detail, due) }, contentPadding = PaddingValues(0.dp)) {
                     Text("Dodaj v koledar")
                 }
+            }
+            if (onChecked != null) {
+                TextButton(onClick = onChecked, contentPadding = PaddingValues(0.dp)) { Text("Preverjeno, skrij") }
             }
         }
     }

@@ -93,6 +93,8 @@ data class Vehicle(
     val seasonalTyres: Boolean = true,
     val intervals: Map<Category, IntervalSetting> = emptyMap(),
     val scheduleResearch: ScheduleResearch? = null,
+    /** Recalls and known faults found online for this model. */
+    val insights: VehicleInsights? = null,
     val notes: String = "",
 ) {
     val title: String
@@ -120,6 +122,52 @@ data class ScheduleResearch(
 
 @Serializable
 data class Source(val title: String, val url: String)
+
+/** A recall / factory campaign for the model. */
+@Serializable
+data class Recall(
+    /** Campaign number, or a title when the source has none. */
+    val id: String,
+    val date: LocalDate? = null,
+    val component: String = "",
+    val summary: String = "",
+    val consequence: String = "",
+    val remedy: String = "",
+    /** Where it comes from, e.g. "NHTSA (ZDA)" or the AI that found it. */
+    val source: String = "",
+    val url: String = "",
+)
+
+/** A fault that owners of this model report, ideally with the mileage at which it shows up. */
+@Serializable
+data class KnownIssue(
+    val title: String,
+    val component: String = "",
+    val kmFrom: Int? = null,
+    val kmTo: Int? = null,
+    /** Number of owner complaints behind it, when counted. */
+    val reports: Int? = null,
+    /** "visoka", "srednja", "nizka" or empty. */
+    val severity: String = "",
+    val description: String = "",
+    val fix: String = "",
+    val source: String = "",
+    val links: List<Source> = emptyList(),
+) {
+    val key: String get() = "issue-" + (component + "|" + title).lowercase().hashCode().toUInt().toString(16)
+}
+
+@Serializable
+data class VehicleInsights(
+    val updated: LocalDate,
+    val recalls: List<Recall> = emptyList(),
+    val issues: List<KnownIssue> = emptyList(),
+    /** What each source returned, for the user (e.g. "NHTSA: model ni prodajan v ZDA"). */
+    val notes: List<String> = emptyList(),
+    val summary: String = "",
+    /** Reminder keys the user marked as checked. */
+    val dismissed: Set<String> = emptySet(),
+)
 
 @Serializable
 data class ServiceItem(

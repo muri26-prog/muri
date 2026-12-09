@@ -20,6 +20,12 @@ Geslo ključa je v GitHub skrivnosti `SIGNING_PASSWORD`; brez nje CI podpiše z 
 |---|---|---|
 | Vnos vozila | Ročno | Ne |
 | Preverjanje VIN (proizvajalec, država, verjetni letnik, kontrolna številka) | Brez povezave | Ne |
+| Model in generacija iz VIN za VW, Audi, Škoda, Seat in Mercedes-Benz (npr. "Golf VII (5G)", "C-razred (204)") | Brez povezave, tabela kod proizvajalca | Ne |
+| Model, motor, menjalnik iz VIN za vozila z ameriškega trga | Spletna baza NHTSA vPIC | Ne |
+| Odpoklici in tovarniške akcije za model | Spletna baza NHTSA (ZDA), samodejno ob shranjevanju vozila | Ne |
+| Znane težave po kilometrih (pritožbe lastnikov, združene po okvari, z razponom km) | Spletna baza NHTSA (ZDA) | Ne |
+| Znane težave iz evropskih forumov, TÜV, ADAC, KBA in Safety Gate | Povezave za brskalnik (brezplačno) ali povzetek s Claude/ChatGPT | Ne / API ključ |
+| Opomnik, ko vozilo doseže km, pri katerih se znana težava pogosto pojavi; obvestilo ob novem odpoklicu | Lokalno | Ne |
 | Model, motor, menjalnik iz VIN | Claude s spletnim iskanjem | Anthropic API |
 | Branje prometnega dovoljenja / VIN tablice / števca km s fotografije, brezplačno | Prepoznava besedila na telefonu (ML Kit) + pravila, nato spletna baza NHTSA | Ne |
 | Branje prometnega dovoljenja / VIN tablice / števca km s fotografije, natančneje | Claude ali ChatGPT | API ključ |
@@ -64,13 +70,22 @@ Geslo ključa je v GitHub skrivnosti `SIGNING_PASSWORD`; brez nje CI podpiše z 
 - Splošni privzeti intervali niso podatki proizvajalca. Za pravilne opomnike zaženite raziskavo ali jih vpišite ročno.
 - Izvoz JSON ne vsebuje skeniranih slik.
 - Kilometrina je ocena; za točne opomnike po km občasno vpišite stanje števca.
+- Brezplačni viri odpoklicev in pritožb (NHTSA) pokrivajo ameriški trg. Modeli, ki tam niso bili prodajani
+  (Škoda, Renault, Peugeot, Opel, Dacia ...), nimajo podatkov; evropske različice imajo lahko druge motorje in akcije.
+  Odpoklic za konkretno vozilo vedno potrdi pooblaščeni servis po VIN.
+- Km iz pritožb so prebrani iz besedila lastnikov (milje pretvorjene v km), zato so razponi okvirni.
+- Evropski forumi, KBA in EU Safety Gate nimajo odprtega API-ja: aplikacija odpre iskanje v brskalniku, samodejni povzetek pa zahteva API ključ.
+- Oznaka motorja pri evropskih vozilih ni zapisana v VIN.
 
 ## Struktura
 
 ```
 carcore/   Čisti Kotlin/JVM (testi brez Androida)
   Model.kt      Vozilo, zapis, dela, kategorije in privzeti intervali
-  Vin.kt        Dekodiranje VIN brez povezave
+  Vin.kt        Dekodiranje VIN brez povezave (tudi kode modelov VW/Audi/Škoda/Seat/Mercedes)
+  Vpic.kt       Brezplačna spletna baza VIN (NHTSA vPIC)
+  Nhtsa.kt      Odpoklici in pritožbe lastnikov (NHTSA), združevanje v znane težave po km
+  SafetyLinks.kt Iskanja po forumih, KBA, Safety Gate, TÜV, ADAC
   Reminders.kt  Izračun opomnikov in ocena kilometrov
   CarAi.kt      Claude: branje dokumentov, VIN, raziskava intervalov
 carlog/    Android aplikacija (Jetpack Compose)

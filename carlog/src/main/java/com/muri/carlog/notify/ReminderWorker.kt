@@ -44,11 +44,13 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         for (vehicle in data.vehicles) {
             val due = ReminderEngine.reminders(vehicle, data.records, today, settings)
-                .filter { it.status == Status.OVERDUE || it.status == Status.DUE_SOON }
+                .filter { it.status == Status.OVERDUE || it.status == Status.DUE_SOON || isInsight(it.key) }
             val fresh = due.filter { r ->
                 val key = "${vehicle.id}/${r.key}"
                 seen += key
                 val last = prefs.getString(key, null)?.split('|')
+                // A recall or a known fault is announced once; it stays listed in the app until marked as checked.
+                if (isInsight(r.key)) return@filter last == null
                 val lastStatus = last?.getOrNull(0)
                 val lastDate = last?.getOrNull(1)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                 lastDate == null || lastStatus != r.status.name || ChronoUnit.DAYS.between(lastDate, today) >= REPEAT_DAYS
@@ -116,4 +118,6 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
             return runCatching { NotificationManagerCompat.from(context).notify(vehicleId.hashCode(), notification) }.isSuccess
         }
     }
+
+    private fun isInsight(key: String) = key.startsWith("recalls-") || key.startsWith("issue-")
 }
